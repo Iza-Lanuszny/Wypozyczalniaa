@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wypożyczalnia filmów</title>
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;background:#f5f6f8;color:#1c1e21}
+  header{background:#1f2937;color:#fff;padding:12px 20px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+  header h1{font-size:18px;margin:0;flex:1}
+  header input{padding:6px;border-radius:4px;border:0}
+  nav button{background:none;border:0;color:#cbd5e1;padding:8px 12px;cursor:pointer;font-size:15px}
+  nav button.on{color:#fff;border-bottom:2px solid #60a5fa}
+  main{max-width:1100px;margin:20px auto;padding:0 16px}
+  table{width:100%;border-collapse:collapse;background:#fff;border-radius:6px;overflow:hidden}
+  th,td{padding:8px 10px;text-align:left;border-bottom:1px solid #e5e7eb;font-size:14px}
+  th{background:#eef0f3}
+  form{background:#fff;padding:14px;border-radius:6px;margin-bottom:16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px}
+  form input,form select{padding:7px;border:1px solid #cbd5e1;border-radius:4px}
+  button.btn{padding:7px 12px;border:0;border-radius:4px;background:#2563eb;color:#fff;cursor:pointer}
+  button.red{background:#dc2626} button.gray{background:#6b7280}
+  .ok{color:#15803d}.no{color:#b91c1c}
+  #msg{position:fixed;bottom:16px;right:16px;background:#111827;color:#fff;padding:10px 14px;border-radius:6px;display:none}
+</style>
+</head>
+<body>
+<header>
+  <h1>🎬 Wypożyczalnia filmów</h1>
+  <nav>
+    <button data-t="filmy" class="on">Filmy</button>
+    <button data-t="klienci">Klienci</button>
+    <button data-t="wyp">Wypożyczenia</button>
+  </nav>
+  <input id="key" type="password" placeholder="Klucz API (jeśli wymagany)">
+</header>
+<main id="main"></main>
+<div id="msg"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const keyEl = $('#key');
+keyEl.value = localStorage.getItem('apikey') || '';
+keyEl.onchange = () => { localStorage.setItem('apikey', keyEl.value); show(tab); };
+
+function toast(t){const m=$('#msg');m.textContent=t;m.style.display='block';setTimeout(()=>m.style.display='none',3500);}
+async function call(method, url, body){
+  const r = await fetch(url,{method,headers:{'Content-Type':'application/json','X-Api-Key':keyEl.value},
+    body: body?JSON.stringify(body):undefined});
+  if(!r.ok){ const t = await r.text(); toast(r.status===401?'Brak autoryzacji (klucz API)':(t.replace(/"/g,'')||r.statusText)); throw new Error(t); }
+  const ct = r.headers.get('content-type')||'';
+  return ct.includes('json') ? r.json() : null;
+}
+const fmt = d => d ? new Date(d).toLocaleString('pl-PL') : '— nie zwrócono —';
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const list = s => s.split(',').map(x=>x.trim()).filter(Boolean);
+
+let tab='filmy';
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('nav button').forEach(x=>x.classList.remove('on')); b.classList.add('on'); show(b.dataset.t);});
+
+async function show(t){ tab=t; try{ await ({filmy,klienci,wyp}[t])(); }catch(e){} }
+
+async function filmy(){
+  const data = await call('GET','/api/filmy');
+  $('#main').innerHTML = `
+  <form id="f"><input type="hidden" name="id">
+    <input name="tytul" placeholder="Tytuł" required>
+    <input name="rez" placeholder="Reżyser (po przecinku)" required>
+    <input name="gat" placeholder="Gatunek (po przecinku)" required>
+    <input name="czas" type="number" min="1" placeholder="Czas (min)" required>
+    <input name="akt" placeholder="Aktorzy (po przecinku)">
+    <input name="ocena" type="number" step="0.1" min="0" max="10" placeholder="Ocena 0-10" required>
+    <input name="opis" placeholder="Opis">
+    <button class="btn" id="save">Dodaj film</button><button type="button" class="btn gray" id="clr">Wyczyść</button></form>
+  <table><tr><th>Tytuł</th><th>Gatunek</th><th>Reżyser</th><th>Czas</th><th>Ocena</th><th>Status</th><th></th></tr>
+  ${data.map((f,i)=>`<tr><td>${esc(f.tytul)}</td><td>${esc(f.gatunki.join(', '))}</td><td>${esc(f.rezyserzy.join(', '))}</td>
+    <td>${f.czasTrwania} min</td><td>${f.ocena}</td>
+    <td class="${f.dostepny?'ok':'no'}">${f.dostepny?'dostępny':'wypożyczony'}</td>
+    <td><button class="btn" data-e="${i}">Edytuj</button> <button class="btn red" data-d="${f.id}">Usuń</button></td></tr>`).join('')}</table>`;
+  const form=$('#f');
+  form.onsubmit=async e=>{e.preventDefault(); const v=Object.fromEntries(new FormData(form));
+    const body={tytul:v.tytul,rezyserzy:list(v.rez),gatunki:list(v.gat),czasTrwania:+v.czas,aktorzy:list(v.akt),ocena:+v.ocena,opis:v.opis};
+    await call(v.id?'PUT':'POST', v.id?`/api/filmy/${v.id}`:'/api/filmy', body); toast('Zapisano'); filmy();};
+  $('#clr').onclick=()=>{form.reset();form.id.value='';$('#save').textContent='Dodaj film';};
+  document.querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>{const f=data[b.dataset.e];
+    form.id.value=f.id;form.tytul.value=f.tytul;form.rez.value=f.rezyserzy.join(', ');form.gat.value=f.gatunki.join(', ');
+    form.czas.value=f.czasTrwania;form.akt.value=f.aktorzy.join(', ');form.ocena.value=f.ocena;form.opis.value=f.opis;
+    $('#save').textContent='Zapisz zmiany';scrollTo(0,0);});
+  document.querySelectorAll('[data-d]').forEach(b=>b.onclick=async()=>{
+    if(confirm('Usunąć film?')){await call('DELETE',`/api/filmy/${b.dataset.d}`);toast('Usunięto');filmy();}});
+}
+
+async function klienci(){
+  const data = await call('GET','/api/klienci');
+  $('#main').innerHTML = `
+  <form id="f"><input type="hidden" name="id">
+    <input name="imie" placeholder="Imię" required><input name="nazwisko" placeholder="Nazwisko" required>
+    <input name="ulica" placeholder="Ulica i numer" required><input name="miasto" placeholder="Miasto" required>
+    <input name="telefon" placeholder="Telefon" required>
+    <button class="btn" id="save">Dodaj klienta</button><button type="button" class="btn gray" id="clr">Wyczyść</button></form>
+  <table><tr><th>Imię i nazwisko</th><th>Adres</th><th>Telefon</th><th></th></tr>
+  ${data.map((k,i)=>`<tr><td>${esc(k.imie)} ${esc(k.nazwisko)}</td><td>${esc(k.ulica)}, ${esc(k.miasto)}</td><td>${esc(k.telefon)}</td>
+    <td><button class="btn" data-e="${i}">Edytuj</button> <button class="btn red" data-d="${k.id}">Usuń</button></td></tr>`).join('')}</table>`;
+  const form=$('#f');
+  form.onsubmit=async e=>{e.preventDefault(); const v=Object.fromEntries(new FormData(form));
+    await call(v.id?'PUT':'POST', v.id?`/api/klienci/${v.id}`:'/api/klienci', v); toast('Zapisano'); klienci();};
+  $('#clr').onclick=()=>{form.reset();form.id.value='';$('#save').textContent='Dodaj klienta';};
+  document.querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>{const k=data[b.dataset.e];
+    for(const n of ['id','imie','nazwisko','ulica','miasto','telefon']) form[n].value=k[n];
+    $('#save').textContent='Zapisz zmiany';scrollTo(0,0);});
+  document.querySelectorAll('[data-d]').forEach(b=>b.onclick=async()=>{
+    if(confirm('Usunąć klienta?')){await call('DELETE',`/api/klienci/${b.dataset.d}`);toast('Usunięto');klienci();}});
+}
+
+async function wyp(){
+  const [w,f,k] = await Promise.all([call('GET','/api/wypozyczenia'),call('GET','/api/filmy'),call('GET','/api/klienci')]);
+  $('#main').innerHTML = `
+  <form id="f">
+    <select name="filmId" required><option value="">— film —</option>${f.filter(x=>x.dostepny).map(x=>`<option value="${x.id}">${esc(x.tytul)}</option>`).join('')}</select>
+    <select name="klientId" required><option value="">— klient —</option>${k.map(x=>`<option value="${x.id}">${esc(x.imie)} ${esc(x.nazwisko)}</option>`).join('')}</select>
+    <button class="btn">Wypożycz</button></form>
+  <table><tr><th>Klient</th><th>Film</th><th>Wypożyczono</th><th>Plan. zwrot</th><th>Zwrot</th><th></th></tr>
+  ${w.map(x=>`<tr><td>${esc(x.klient)}</td><td>${esc(x.film)}</td><td>${fmt(x.dataWypozyczenia)}</td><td>${fmt(x.planowanyZwrot)}</td>
+    <td>${fmt(x.faktycznyZwrot)}</td><td>${x.faktycznyZwrot?'':`<button class="btn" data-z="${x.id}">Zwrot</button>`}</td></tr>`).join('')}</table>`;
+  $('#f').onsubmit=async e=>{e.preventDefault();const v=Object.fromEntries(new FormData(e.target));
+    await call('POST','/api/wypozyczenia',v);toast('Wypożyczono');wyp();};
+  document.querySelectorAll('[data-z]').forEach(b=>b.onclick=async()=>{
+    await call('POST',`/api/wypozyczenia/${b.dataset.z}/zwrot`);toast('Zarejestrowano zwrot');wyp();});
+}
+show('filmy');
+</script>
+</body>
+</html>

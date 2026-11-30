@@ -1,0 +1,53 @@
+name: CI/CD - Azure
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  AZURE_WEBAPP_NAME: wypozyczalnia-CHANGE-ME   # <- nazwa Twojej aplikacji w Azure App Service
+
+jobs:
+  build:
+    name: Build i publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet restore
+      - run: dotnet build -c Release --no-restore
+      # Gdy dodasz projekt testów: - run: dotnet test -c Release --no-build
+      - run: dotnet publish -c Release -o ./publish --no-build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: ./publish
+
+  deploy:
+    name: Deploy do Azure App Service
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+          path: ./publish
+      - uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ env.AZURE_WEBAPP_NAME }}
+          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+          package: ./publish
+      - name: Smoke test (/health)
+        run: |
+          for i in 1 2 3 4 5 6; do
+            if curl -fsS "https://${{ env.AZURE_WEBAPP_NAME }}.azurewebsites.net/health"; then exit 0; fi
+            sleep 10
+          done
+          exit 1
